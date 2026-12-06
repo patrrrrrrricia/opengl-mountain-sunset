@@ -1,0 +1,18 @@
+# fisiere generate de Visual Studio
+.vs/
+x64/
+x86/
+Debug/
+Release/
+*.user
+*.suo
+*.ilk
+*.pdb
+*.tlog
+*.log
+*.ipch
+*.aps
+
+# pastreaza modelele, materialele si texturile din models/
+!models/
+!models/**
