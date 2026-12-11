@@ -6,54 +6,74 @@ in vec2 fTexCoords;
 
 out vec4 fColor;
 
-//matrices
 uniform mat4 model;
 uniform mat4 view;
 uniform mat3 normalMatrix;
-//lighting
+
+// sursa 1: lumina directionala de apus
 uniform vec3 lightDir;
 uniform vec3 lightColor;
-// textures
+uniform float lightIntensity;
+
+// sursa 2: lumina punctiforma (felinare)
+uniform vec3 pointLightPos;
+uniform vec3 pointLightColor;
+uniform float pointLightIntensity;
+
+// texturi, fallback culoare si transparenta
 uniform sampler2D diffuseTexture;
 uniform sampler2D specularTexture;
+uniform bool useDiffuseTex;
+uniform bool useSpecularTex;
+uniform vec3 fallbackColor;
+uniform float alphaValue;
 
-//components
-vec3 ambient;
-float ambientStrength = 0.2f;
-vec3 diffuse;
-vec3 specular;
-float specularStrength = 0.5f;
+// ceata
+uniform vec3 fogColor;
+uniform float fogDensity;
 
-void computeDirLight()
+void main()
 {
-    //compute eye space coordinates
-    vec4 fPosEye = view * model * vec4(fPosition, 1.0f);
+    // coordonate in eye space
+    vec4 fPosEye4 = view * model * vec4(fPosition, 1.0f);
+    vec3 fPosEye = fPosEye4.xyz;
     vec3 normalEye = normalize(normalMatrix * fNormal);
+    vec3 viewDir = normalize(-fPosEye);
 
-    //normalize light direction
-    vec3 lightDirN = vec3(normalize(view * vec4(lightDir, 0.0f)));
+    // culoare de baza din textura sau din fallback (evita siluetele complet negre)
+    vec3 texDiff = useDiffuseTex ? texture(diffuseTexture, fTexCoords).rgb : fallbackColor;
+    vec3 texSpec = useSpecularTex ? texture(specularTexture, fTexCoords).rgb : vec3(0.5f);
 
-    //compute view direction (in eye coordinates, the viewer is situated at the origin
-    vec3 viewDir = normalize(- fPosEye.xyz);
+    // 1. lumina directionala (apus)
+    vec3 dirLightN = normalize(vec3(view * vec4(lightDir, 0.0f)));
+    float ambientStrength = 0.25f;
+    vec3 ambient = ambientStrength * lightColor * lightIntensity;
 
-    //compute ambient light
-    ambient = ambientStrength * lightColor;
+    float diffCoeff = max(dot(normalEye, dirLightN), 0.0f);
+    vec3 diffuse = diffCoeff * lightColor * lightIntensity;
 
-    //compute diffuse light
-    diffuse = max(dot(normalEye, lightDirN), 0.0f) * lightColor;
+    vec3 reflectDir = reflect(-dirLightN, normalEye);
+    float specCoeff = pow(max(dot(viewDir, reflectDir), 0.0f), 32.0f);
+    vec3 specular = 0.45f * specCoeff * lightColor * lightIntensity * texSpec;
 
-    //compute specular light
-    vec3 reflectDir = reflect(-lightDirN, normalEye);
-    float specCoeff = pow(max(dot(viewDir, reflectDir), 0.0f), 32);
-    specular = specularStrength * specCoeff * lightColor;
-}
+    vec3 litColor = (ambient + diffuse) * texDiff + specular;
 
-void main() 
-{
-    computeDirLight();
+    // 2. lumina punctiforma (felinare in spatiul scenei/eye)
+    vec3 pointPosEye = vec3(view * model * vec4(pointLightPos, 1.0f));
+    vec3 toPoint = pointPosEye - fPosEye;
+    float dist = length(toPoint);
+    vec3 pointDirN = normalize(toPoint);
+    float attenuation = 1.0f / (1.0f + 0.09f * dist + 0.032f * dist * dist);
 
-    //compute final vertex color
-    vec3 color = min((ambient + diffuse) * texture(diffuseTexture, fTexCoords).rgb + specular * texture(specularTexture, fTexCoords).rgb, 1.0f);
+    float pDiff = max(dot(normalEye, pointDirN), 0.0f);
+    vec3 pReflect = reflect(-pointDirN, normalEye);
+    float pSpec = pow(max(dot(viewDir, pReflect), 0.0f), 24.0f);
+    litColor += ((pDiff * texDiff) + 0.35f * pSpec * texSpec) * pointLightColor * pointLightIntensity * attenuation;
 
-    fColor = vec4(color, 1.0f);
+    // 3. ceata in functie de distanta fata de camera
+    float camDist = length(fPosEye);
+    float fogFactor = clamp(1.0f - exp(-pow(camDist * fogDensity, 2.0f)), 0.0f, 1.0f);
+    vec3 finalColor = mix(min(litColor, 1.0f), fogColor, fogFactor);
+
+    fColor = vec4(finalColor, alphaValue);
 }

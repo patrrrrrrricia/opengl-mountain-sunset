@@ -10,33 +10,42 @@
 #include <string>
 #include <vector>
 
-namespace gps {
+//-----------------------------------------------MODEL3D.HPP-----------------------------------------------
+//defineste interfata clasei gps::Model3D(spune restul prog. ce metode, clasa, ce date ascunde in interior si de ce biblioteci/fisiere depinde
+namespace gps
+{
 
-    class Model3D {
+    //clasa care incarca un model 3d (.obj), ii tine mesh-urile si texturile si il deseneaza
+    class Model3D
+    {
 
     public:
+        //elibereaza bufferele si texturile opengl la distrugerea obiectului
         ~Model3D();
 
-		void LoadModel(std::string fileName);
+        //incarca modelul .obj si deduce automat folderul din calea fisierului
+        void LoadModel(std::string fileName);
 
-		void LoadModel(std::string fileName, std::string basePath);
+        //incarca modelul .obj folosind un folder de baza dat explicit
+        void LoadModel(std::string fileName, std::string basePath);
 
-		void Draw(gps::Shader shaderProgram);
+        //deseneaza toate mesh-urile componente cu shader-ul primit
+        void Draw(gps::Shader shaderProgram);
 
     private:
-		// Component meshes - group of objects
+        //partile componente (mesh-urile) din care este format modelul
         std::vector<gps::Mesh> meshes;
-		// Associated textures
+        //texturile deja incarcate, pastrate pentru a evita incarcarile duplicate
         std::vector<gps::Texture> loadedTextures;
 
-		// Does the parsing of the .obj file and fills in the data structure
-		void ReadOBJ(std::string fileName, std::string basePath);
+        //parseaza fisierul .obj si construieste obiectele Mesh si texturile asociate
+        void ReadOBJ(std::string fileName, std::string basePath);
 
-		// Retrieves a texture associated with the object - by its name and type
-		gps::Texture LoadTexture(std::string path, std::string type);
+        //returneaza o textura deja incarcata sau o citeste de pe disc daca nu exista
+        gps::Texture LoadTexture(std::string path, std::string type);
 
-		// Reads the pixel data from an image file and loads it into the video memory
-		GLuint ReadTextureFromFile(const char* file_name);
+        //incarca imaginea de pe disc si creeaza textura 2D in memoria opengl
+        GLuint ReadTextureFromFile(const char* file_name);
     };
 }
 

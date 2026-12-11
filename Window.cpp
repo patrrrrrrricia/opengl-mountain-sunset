@@ -1,68 +1,88 @@
 #include "Window.h"
 
-namespace gps {
 
-    void Window::Create(int width, int height, const char *title) {
-        if (!glfwInit()) {
+//-----------------------------------------------WINDOW------------------------------------------------
+//implementeaza metodele clasei gps::Window si se ocupa de pregatirea ferestrei si a contextului OpenGL iainte de desena scena 3D
+namespace gps
+{
+
+    //initializeaza glfw, seteaza versiunea/optiunile opengl, creeaza fereastra si incarca glew
+    void Window::Create(int width, int height, const char* title)
+    {
+        //porneste biblioteca glfw; arunca exceptie daca initializarea esueaza
+        if (!glfwInit())
+        {
             throw std::runtime_error("Could not start GLFW3!");
         }
 
-        //window hints
+        //seteaza versiunea opengl 4.1 core profile
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-        //window scaling for HiDPI displays
+        //scalare automata pentru ecrane cu dpi diferit
         glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
 
-        //for sRBG framebuffer
+        //activeaza suportul pentru framebuffer srgb
         glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);
 
-        //for antialising
+        //activeaza msaa (antialiasing cu 4 esantioane)
         glfwWindowHint(GLFW_SAMPLES, 4);
 
+        //creeaza fereastra glfw
         this->window = glfwCreateWindow(width, height, title, NULL, NULL);
-        if (!this->window) {
+        if (!this->window)
+        {
             throw std::runtime_error("Could not create GLFW3 window!");
         }
 
+        //face contextul opengl al acestei ferestre activ pe thread-ul curent
         glfwMakeContextCurrent(window);
 
+        //activeaza vsync (sincronizare cu rata de refresh a monitorului)
         glfwSwapInterval(1);
 
 #if not defined (__APPLE__)
-        // start GLEW extension handler
+        //initializeaza glew pentru a incarca functiile opengl moderne
         glewExperimental = GL_TRUE;
         glewInit();
 #endif
 
-        // get version info
-        const GLubyte* renderer = glGetString(GL_RENDERER); // get renderer string
-        const GLubyte* version = glGetString(GL_VERSION); // version as a string
+        //afiseaza in consola placa video (renderer) si versiunea opengl folosita
+        const GLubyte* renderer = glGetString(GL_RENDERER); //get renderer string
+        const GLubyte* version = glGetString(GL_VERSION); //version as a string
         std::cout << "Renderer: " << renderer << std::endl;
         std::cout << "OpenGL version: " << version << std::endl;
 
-        //for RETINA display
+        //salveaza dimensiunea reala a framebuffer-ului (important pe ecrane retina/hidpi)
         glfwGetFramebufferSize(window, &this->dimensions.width, &this->dimensions.height);
     }
 
-    void Window::Delete() {
+    //distruge fereastra glfw si inchide biblioteca glfw
+    void Window::Delete()
+    {
         if (window)
             glfwDestroyWindow(window);
-        //close GL context and any other GLFW resources
+        //inchide contextul gl si elibereaza resursele glfw
         glfwTerminate();
     }
 
-    GLFWwindow* Window::getWindow() {
+    //returneaza pointerul catre fereastra glfw
+    GLFWwindow* Window::getWindow()
+    {
         return this->window;
     }
 
-    WindowDimensions Window::getWindowDimensions() {
+    //returneaza dimensiunile curente ale ferestrei
+    WindowDimensions Window::getWindowDimensions()
+    {
         return this->dimensions;
     }
 
-    void Window::setWindowDimensions(WindowDimensions dimensions) {
+    //actualizeaza dimensiunile ferestrei salvate in obiect
+    void Window::setWindowDimensions(WindowDimensions dimensions)
+    {
         this->dimensions = dimensions;
     }
 }
