@@ -30,6 +30,7 @@ namespace gps
         //activeaza msaa (antialiasing cu 4 esantioane)
         glfwWindowHint(GLFW_SAMPLES, 4);
 
+
         //creeaza fereastra glfw
         this->window = glfwCreateWindow(width, height, title, NULL, NULL);
         if (!this->window)
