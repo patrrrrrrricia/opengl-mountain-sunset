@@ -39,7 +39,6 @@
 
 namespace gps
 {
-
     //constructorul implicit al clasei SkyBox
     SkyBox::SkyBox()
     {
@@ -47,6 +46,8 @@ namespace gps
     }
 
     //incarca cele 6 texturi cubemap si initializeaza geometria (VAO/VBO) a cubului de skybox
+    //VBO - bufferul ce stocheaza date
+    //VAO - array ce arata CUM sa citite datele
     void SkyBox::Load(std::vector<const GLchar*> cubeMapFaces)
     {
         //incarca imaginile celor 6 fete intr-o textura de tip cubemap pe GPU(Graphics Processing Unit)
@@ -133,6 +134,7 @@ namespace gps
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
         //seteaza modul clamp-to-edge pe cele 3 axe (S, T, R) ca sa nu apara linii pe marginile cubului
+        //legaturile intre cele 6 imag
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
@@ -148,6 +150,16 @@ namespace gps
     {
         //varfurile cubului (x, y, z) in coordonate locale [-1, 1]
         //36 de varfuri (cate 3 coordonate x, y, z per varf = 12 triunghiuri, cate 2 triunghiuri pe fiecare dintre cele 6 fete)
+        //-------------axa x(orizontal)
+        //centru e 0,0
+        //margine stanga e -1.0
+        //margine dreapta e 1.0
+        //-------------axa y(vertical)
+        //centru e 0,0
+        //margine jos e -1.0
+        //margine sus e 1.0
+        //-------------axa z(adancime)
+        //pe 2D va fi mereu pe 0
         GLfloat skyboxVertices[] =
         {
             //fata din spate (z = -1.0f): triunghiul 1 (stanga-sus, stanga-jos, dreapta-jos)

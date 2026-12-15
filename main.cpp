@@ -30,6 +30,7 @@
 //fereastra aplicatiei
 gps::Window myWindow;
 
+///-----------------------FUNCT VRIF EROARE OPENGL--------------------------------
 //verifica erorile opengl si le afiseaza in consola
 //cand o comanda grafica nu se poate executa
 GLenum glCheckError_(const char* file, int line)
@@ -70,49 +71,145 @@ GLenum glCheckError_(const char* file, int line)
 //completeaza automat numele fisierului si nr liniei la apelul glCheckError() 
 #define glCheckError() glCheckError_(__FILE__, __LINE__)
 
+///---------------------------------RESURSE GPU: SHADERE SI SHADOW MAP----------------
+//ordinea de randare in cadru: shader umbre -> shader basic -> shader skybox -> FrameFinal(aplicatie)
+
 //programul shader principal folosit la randarea scenei
 gps::Shader myBasicShader;
 
-//--- PAS 1 --- a) starea scenei, a iluminarii si functii ajutatoare ------------------------------------------
+//shader dedicat randarii hartii de adancime pentru shadow mapping (pass 1)
+gps::Shader shadowShader;
 
+//resursele opengl pentru shadow map (FBO, textura de adancime si rezolutia ei)
+const unsigned int SHADOW_WIDTH = 2048;
+const unsigned int SHADOW_HEIGHT = 2048;
+GLuint depthMapFBO = 0;
+GLuint depthMapTex = 0;
+
+///--- PAS 1 --- a) starea scenei, a iluminarii si functii ajutatoare ------------------------------------------
+
+///------------------SPECIFICARE SURSE DE LUMINA
+
+///----------------------- UNIFORME SI MOD ZI/NOAPTE ---------------------------------
 //locatiile uniformelor din shader pentru lumini si ceata
 //tip de date din OpenGL(echiv. 32 biti - int)
-GLint lightIntensityLoc;
-GLint pointLightIntensityLoc;
-GLint fogColorLoc;
+GLint lightIntensityLoc;         //lumina directionala principala
+GLint pointLightIntensityLoc;  //lumina punctiforma
+GLint fogColorLoc;            //ceata
 
-//starea MOD ZI VS MOD NOAPTE si valorile asociate
+//starea MOD ZI VS MOD NOAPTE si valorile asociate (tonuri mai reci pentru aspect de iarna/blender)
 bool nightMode = false;
 float lightIntensity = 1.0f;
 float pointLightIntensity = 1.2f;
-glm::vec3 fogColor = glm::vec3(0.82f, 0.48f, 0.38f);
+glm::vec3 fogColor = glm::vec3(0.76f, 0.80f, 0.88f);
 
+///-------------------------SHADOW MAPPING--------------------
+//-----------------F.I 
+//seteaza o foaie invizibila ca GPU sa stie cat de departe s obiecte de sursa de lumina
+//initializeaza framebuffer-ul si textura de adancime pentru shadow mapping
+void initShadowMap()
+{
+    //creeaza obiectul Framebuffer (FBO) in care vom randa scena din perspectiva luminii
+    //fara sa desenam direct in fereastra vizibila utilizatorului
+    glGenFramebuffers(1, &depthMapFBO);
+
+    //genereaza ID-ul texturii care va stoca harta de adancime (distantele pana la obiecte)
+    glGenTextures(1, &depthMapTex);
+
+    //leaga textura pentru a-i configura dimensiunea, formatul si parametrii de filtrare
+    glBindTexture(GL_TEXTURE_2D, depthMapTex);
+
+    //aloca memoria texturii la rezolutia SHADOW_WIDTH x SHADOW_HEIGHT (2048x2048 pt umbre mai clare),
+    //cu format GL_DEPTH_COMPONENT (doar adancime, nu culori RGB) si NULL (datele se scriu la randare)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, SHADOW_WIDTH, SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+
+    //seteaza filtrare liniara la micsorare/marire pentru o interpolare mai lina a valorilor de adancime
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    //impiedica repetarea/intinderea texturii peste marginile shadow map-ului (coordonatele S si T)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+
+    //stabileste culoarea de bordura la 1.0f (adancime maxima), astfel incat zonele din afara
+    //frustum-ului de umbra sa nu fie considerate automat in umbra
+    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+
+    //activeaza framebuffer-ul dedicat umbrelor pentru a-i atasa textura de adancime
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+
+    //leaga textura depthMapTex ca atasament de adancime (depth attachment) al FBO-ului
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMapTex, 0);
+
+    //dezactiveaza scrierea si citirea culorilor, deoarece acest FBO este folosit doar pentru adancime
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+
+    //verifica daca framebuffer-ul este complet si valid inainte de a fi folosit la randare
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        std::cerr << "ERROR: Shadow map Framebuffer is not complete!" << std::endl;
+    }
+
+    //revine la framebuffer-ul implicit (0 = fereastra principala) ca sa nu afecteze alte operatii
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+///-----------SHADOW MAPPING - MATRICE LIGHT SPACE(UMBRE) - pas 1 - textura adancime 2048x2048
+//calculeaza matricea lightSpaceMatrix (proiectie ortografica * vedere) din directia luminii directionale
+//orientare lumina directionala in spatiu(cea directionala nu are o poz anume fata de punctiforma)
+//pt a sti unde cade umbra
+glm::mat4 computeLightSpaceMatrix()
+{
+    //directia in care bate lumina directionala
+    glm::vec3 lightDir = glm::normalize(glm::vec3(-0.6f, 0.22f, -0.75f))
+        ;
+    //pozitionam o "camera virtuala" a luminii in sens invers directiei de lumina (-lightDir),
+    //la o distanta de 25 unitati fata de origine, ca sa cuprinda scena
+    glm::vec3 lightPos = -lightDir * 25.0f;
+
+    //!!!proiectie ortografica (raze paralele, specifica luminii directionale(cat de multa umbra am)
+    //intre -18 si 18 pe X/Y si distantele near = 1.0f, far = 60.0f pe adancime
+    //!!!!!!!!!!!!!pt suprafata mica
+    glm::mat4 lightProj = glm::ortho(-18.0f, 18.0f, -18.0f, 18.0f, 1.0f, 60.0f);
+
+    //ViewMatrix din punctul lightPos, orientata spre centrul scenei (0, 0, 0),
+    //cu axa Y pozitiva (0, 1, 0) ca directie "sus"
+    glm::mat4 lightView = glm::lookAt(lightPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+   
+    //combina proiectia si vederea luminii
+    return lightProj * lightView;
+}
+
+///-----------------FUNCTIE MOD ZI SI MOD NOAPTE----------------------------------------------
 //fucntia care comuta intre iluminarea de apus si modul de noapte(si modul de zi)
+//TASTA N
 void applyLightingMode()
 {
     //activ pe mod noapte(tasta N)
     if (nightMode)
     {
         //scade intensitatea luminii principale(directionale) pentru a crea intuneric
-        lightIntensity = 0.25f;
+        lightIntensity = 0.25f;  //lumina noaptea
         //creste intensitatea luminii punctiforme ca sa lumineze mai vizibil pe intuneric
-        pointLightIntensity = 3.2f;
+        pointLightIntensity = 3.2f;  //lumina noaptea
         //seteaza o culoare inchisa albastru-violet pentru ceata din shader
         fogColor = glm::vec3(0.10f, 0.10f, 0.18f);
         //pregateste culoarea albastru-inchis de fundal pentru urmatorul glClear din renderScene()
         glClearColor(0.08f, 0.08f, 0.15f, 1.0f);
     }
-    //caz contrar, mod zi
+    //caz contrar, mod zi (tonuri reci/curate pentru zapada)
     else
     {
-        //revine la intensitatea normala a luminii directionale de apus
-        lightIntensity = 1.0f;
-        //reduce lumina punctiforma la o valoare mai discreta in lumina zilei/apusului
-        pointLightIntensity = 1.2f;
-        //seteaza culoarea calda a cetii potrivita pentru apus
-        fogColor = glm::vec3(0.82f, 0.48f, 0.38f);
-        //pregateste culoarea calda portocaliu-roscat de fundal pentru urmatorul glClear
-        glClearColor(0.85f, 0.42f, 0.25f, 1.0f);
+        //revine la intensitatea normala a luminii directionale
+        lightIntensity = 1.0f;   //lumina ziua
+        //reduce lumina punctiforma la o valoare mai discreta in lumina zilei
+        pointLightIntensity = 1.2f;  //lum ziua
+        //seteaza culoarea rece-gri albastruie a cetii potrivita pentru peisajul alb
+        fogColor = glm::vec3(0.76f, 0.80f, 0.88f);
+        //pregateste culoarea rece de fundal pentru urmatorul glClear
+        glClearColor(0.72f, 0.76f, 0.84f, 1.0f);
     }
 
     //apelurile pt a trimite pe placa video GPU noile valori ale luminii/cetei pt mod zi/noapte
@@ -120,14 +217,21 @@ void applyLightingMode()
     myBasicShader.useShaderProgram();
 
     //trimite in shader noua intensitate a luminii principale
-    glUniform1f(lightIntensityLoc, lightIntensity);
+    if (lightIntensityLoc != -1) glUniform1f(lightIntensityLoc, lightIntensity);
 
-    //trimite in shader noua intensitate a luminii punctiforme(3.2f noapte vs 1.2f apus)
-    glUniform1f(pointLightIntensityLoc, pointLightIntensity);
+    //trimite in shader noua intensitate a luminii punctiforme(3.2f noapte vs 1.2f zi)
+    if (pointLightIntensityLoc != -1) glUniform1f(pointLightIntensityLoc, pointLightIntensity);
 
     //trimite in shader noul vector RGB al culorii cetii (convertit la pointer float prin glm::value_ptr)
-    glUniform3fv(fogColorLoc, 1, glm::value_ptr(fogColor));
+    if (fogColorLoc != -1) glUniform3fv(fogColorLoc, 1, glm::value_ptr(fogColor));
 }
+
+///------------------------MATRICILE -> DE PE C++ PE GPU IN SHADERE--------------------------------------
+// model -> view -> projection
+// pregateste si camera si redimensionare fereastra
+//transformarile de scalare si rotatie ale scenei pt a pastra proportiile la schimbarea feresttei
+//updateViewMatric - transf world space in camera/ochiul spatiului(formula matricelor)
+//World Space -> Camera Space.
 
 //unghiul de rotatie pe y si factorul de scalare al scenei
 float sceneAngleY = 0.0f; //tastele Q si E
@@ -170,7 +274,7 @@ void updateViewMatrix()
     myBasicShader.useShaderProgram();
 
     //trimitere matrice 4x4 view in shader la loc viewLoc
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
+    if (viewLoc != -1) glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
 }
 
 //locatia(index) de proiectie in shader
@@ -200,11 +304,11 @@ void windowResizeCallback(GLFWwindow* window, int width, int height)
     myBasicShader.useShaderProgram();
 
     //trimite noua matrice de proiectie
-    glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
+    if (projectionLoc != -1) glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
 }
 
 
-//--- PAS 1 --- b) controale din tastatura si mouse --------------------------------------------------------
+///--- PAS 1 --- b) controale din tastatura si mouse --------------------------------------------------------
 
 //retine starea fiecarei taste(apasata sau eliberata)
 GLboolean pressedKeys[1024];
@@ -216,7 +320,9 @@ float pitch = 0.0f; //rot sus/jos
 //porneste/preste rotirea anemometrului pe tasta V
 bool spinnerSpinning = false;
 
-//callback pentru tastele apasate sau GLberate
+///---------------TASTATURA
+//---------------VIZ SCENA: MISCAREA CAMEREI
+//callback pentru tastele apasate sau eliberate
 //GLFW-bibl. pt a crea fereastra si sa gestioneze intr. la utilizator(taste/mouse)
 void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int mode)
 {
@@ -226,7 +332,7 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
         glfwSetWindowShouldClose(window, GL_TRUE);
     }
 
-    //codul tastei valid in interv tablou pressedKeys
+    //codul tastei valid in interv tablou pressedKeys - tasta apasata
     if (key >= 0 && key < 1024)
     {
         //tasta apasata
@@ -235,26 +341,32 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
             //marchez tasta fiind apasata(pt miscari continue WASD)
             pressedKeys[key] = true;
 
-            //1/2/3 moduri vizualizare, N mod noapte, P tur camera, R reset, V animatie
+            //1/2/3/4 moduri vizualizare, N mod noapte, P tur camera, R reset, V animatie
             //TASTA 1
             if (key == GLFW_KEY_1)
             {
-                //randare normala
+                //seteaza modul de randare solid (umple interiorul triunghiurilor) pe ambele fete (fata si spate)
                 glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
             }
             //TASTA 2
             if (key == GLFW_KEY_2)
             {
-                //randare wireframe(doar muchii)
+                //seteaza modul wireframe (deseneaza doar muchiile poligoanelor, fara umplere)
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
             }
             //TASTA 3
             if (key == GLFW_KEY_3)
             {
-                //randare doar cu puncte pe varfuri
+                //seteaza modul poligonal pe puncte (deseneaza doar varfurile ca puncte, la dimensiunea setata cu glPointSize)
                 glPolygonMode(GL_FRONT_AND_BACK, GL_POINT);
             }
-            //TASTA N
+            //TASTA 4
+            if (key == GLFW_KEY_4)
+            {
+                //revine la randarea solida (GL_FILL), pastrand iluminarea neteda (smooth) calculata per fragment in shader
+                glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            }
+            //TASTA N  ---------- MOD NOAPTE 
             if (key == GLFW_KEY_N)
             {
                 //schimba intre modul zi/apus si modul noapte
@@ -279,7 +391,7 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
                 yaw = -90.0f;       //reset unghi rotatie(stanga/dreapta) al camerei
                 pitch = 0.0f;       //reset unghi rotatie(sus/jos)
 
-                //recinstruieste camera la poz si tinta initiala
+                //recinstruieste camera la poz si tinta initiala dupa resetare
                 myCamera = gps::Camera(initialCamPos, initialCamTarget, glm::vec3(0.0f, 1.0f, 0.0f));
 
                 //ViewMatrix resetata catre shader
@@ -301,6 +413,7 @@ void keyboardCallback(GLFWwindow* window, int key, int scancode, int action, int
     }
 }
 
+///--------------------MOUSE
 //variabile pentru urmarirea mouse-ului la rotirea camerei
 //previne salt brusc al camerei la prima miscare a mouse-ului
 bool firstMouse = true;
@@ -310,13 +423,14 @@ double lastX = 512.0;
 double lastY = 384.0;
 
 //callback pentru miscarea mouse-ului: roteste camera cat timp butonul stang este tinut apasat
+//calc cursor cu pitch si yaw din camera(autoTour) nu e activ, limiteaza la 89 grade
 void mouseCallback(GLFWwindow* window, double xpos, double ypos)
 {
     //la prima miscare cursor
     //sincronizare poz anterioara ca sa evite un salt brusc al camerei
     if (firstMouse)
     {
-        lastX = xpos;
+        lastX = xpos;  //coord cursor
         lastY = ypos;
         firstMouse = false;
     }
@@ -332,8 +446,8 @@ void mouseCallback(GLFWwindow* window, double xpos, double ypos)
     lastX = xpos;
     lastY = ypos;
 
-    //rot camera cand turul automat este oprit si butonul stang al mouse-ului este tinut apasat
-    if (!autoTour && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)  
+    //rot camera cand turul automat 
+    if (!autoTour)
     {
         //factor de sensibilitate pentru a face rotatia 
         const float sensitivity = 0.1f;
@@ -354,17 +468,18 @@ void mouseCallback(GLFWwindow* window, double xpos, double ypos)
     }
 }
 
-//--- PAS 1 --- c) miscare, coliziuni si actualizarea animatiei --------------------------------------------
+///--- PAS 1 --- c) miscare, coliziuni si actualizarea animatiei --------------------------------------------
 
 //parametri pentru turul automat, deplasarea camerei, coliziuni si rotatia anemometrului
 //timpul acumulat in timpul turului automat al camerei(folosit pentru a calcula traiectoria)
-float tourTime = 0.0f;
+float tourTime = 0.0f;   //
 
 //punctul central (X, Y, Z) tinta din jurul sau spre care se orienteaza/deplaseaza camera
 glm::vec3 targetCenter = glm::vec3(0.0f, 1.5f, 0.0f);
 
 GLfloat cameraSpeed = 0.12f; // viteza de deplasare a camerei
 
+///------PARAM pt protectie/coliziune fata de centrul scene(FOTOREALISM...)
 //raza zonei tinta/de protectie din jurul centrului scenei sau obiectului
 float targetRadius = 2.0f;
 //raza camerei tratata ca o sfera/cerc pentru verificarea coliziunilor cu obstacole sau limite
@@ -372,7 +487,10 @@ float cameraRadius = 0.6f;
 //unghiul curent de rotatie (in grade sau radiani) al paletelor anemometrului
 float spinnerAngle = 0.0f;
 
-//proceseaza deplasarea camerei, transformarile scenei si animatia anemometrului
+///----------------DEPLASARE Q/E; +/-  -------------------------------------------------------------------------------------------
+//proceseaza deplasarea camerei
+//transformarile scenei
+//animatia anemometrului
 void processMovement()
 {
     //indica daca pozitia camerei s-a schimbat in cadrul curent
@@ -382,6 +500,7 @@ void processMovement()
     //este activ turul automat
     if (autoTour)
     {
+        ///---------------TASTA P - FUNCTII TRIGONOMETRICE-----------------------------
         //avanseaza parametrul de timp al traiectoriei automate
         tourTime += 0.01f;
         //raza cercului pe care orbiteaza camera in jurul centrului
@@ -401,56 +520,58 @@ void processMovement()
     else
     {
         //deplasare manuala a camerei din tastele wasd
-        //TASTA W
+        ///TASTA W
         if (pressedKeys[GLFW_KEY_W])
         {
             //deplaseaza camera inainte
             myCamera.move(gps::MOVE_FORWARD, cameraSpeed);
             moved = true;
         }
-        //TASTA S
+        ///TASTA S
         if (pressedKeys[GLFW_KEY_S])
         {
             //deplaseaza camera inapoi
             myCamera.move(gps::MOVE_BACKWARD, cameraSpeed);
             moved = true;
         }
-        //TASTA A
+        ///TASTA A
         if (pressedKeys[GLFW_KEY_A])
         {
             //deplaseaza camera la stanga
             myCamera.move(gps::MOVE_LEFT, cameraSpeed);
             moved = true;
         }
-        //TASTA D
+        ///TASTA D
         if (pressedKeys[GLFW_KEY_D])
         {
             //deplaseaza camera la dreapta
             myCamera.move(gps::MOVE_RIGHT, cameraSpeed);
             moved = true;
         }
-    } 
+    }
 
     //rotirea intregii scene pe axa y cu q si e
-    //TASTA Q
+    ///TASTA Q
     if (pressedKeys[GLFW_KEY_Q])
     {
         //roteste scena in sensul negativ al axei Y
-        sceneAngleY -= 1.0f; 
+        sceneAngleY -= 1.0f;
     }
-    //TASTA E
+    ///TASTA E
     if (pressedKeys[GLFW_KEY_E])
     {
         //roteste scena in sensul pozitiv al axei Y
         sceneAngleY += 1.0f; //--PAS 1--
     }
 
-    //scalarea scenei din tastele + si -
+    ///scalarea scenei din tastele + si -
+    //+
     if (pressedKeys[GLFW_KEY_EQUAL] || pressedKeys[GLFW_KEY_KP_ADD])
     {
         //mareste scala intregii scene
         sceneScale += 0.01f;
     }
+    //-
     if (pressedKeys[GLFW_KEY_MINUS] || pressedKeys[GLFW_KEY_KP_SUBTRACT])
     {
         //micsoreaza scala scenei si o pastreaza la minim 0.2f ca sa nu dispara sau sa se inverseze
@@ -458,31 +579,37 @@ void processMovement()
         if (sceneScale < 0.2f) sceneScale = 0.2f;
     }
 
-    //impiedica apropierea camerei prea mult de centrul scenei
    
+    ///-------------------VERIF DIST MINIMA FATA DE CENTRU(PREVINE APROPIERE EXCESIVA)--------------------------
+    ///SUMA RAZELOR
+    /// pt camera in raport cu obiect
     //extrage pozitia curenta a camerei din coloana a patra a inversei matricei view
+    //opreste camera inainte sa intre prin obiectul camerei
     glm::vec3 currentCamPos = glm::vec3(glm::inverse(myCamera.getViewMatrix())[3]);
 
     //calculeaza distanta dintre camera si centrul tinta
     float distToTarget = glm::length(currentCamPos - targetCenter);
 
     //verifica daca camera a intrat in zona minima permisa (suma razelor)
+    //normalizeaza vectorul daca e mai mic(sa nu vada obiectele cu fete taiate, texturi lipite)
     if (distToTarget < (cameraRadius + targetRadius))
     {
         //alege directia de departare fata de centru; 
         //daca distanta e aproape zero, foloseste o directie implicita
         glm::vec3 pushDir;
+
         //verif daca exista o distanta suficient de mare fata de centru
         //pt a calcula o dir valida
         if (distToTarget > 0.0001f)
         {
             //calculeaza directia normalizata (lungime 1) de la tinta spre pozitia actuala a camerei
+            //ca sa ramana directia ok(fara salturi)
             pushDir = glm::normalize(currentCamPos - targetCenter);
         }
         else
         {
             //daca distanta e aproape zero, foloseste o directie implicita pe +Z 
-            //ca sa evite impartirea la zero / NaN
+            ///ca sa evite impartirea la zero / NaN
             pushDir = glm::vec3(0.0f, 0.0f, 1.0f);
         }
 
@@ -500,29 +627,37 @@ void processMovement()
         moved = true;
     }
 
+    ///--------------------------ACTUALIZARE MATRICE IN SHADERE---------------------
     //trimite matricea view actualizata in shader doar daca camera s-a miscat
     if (moved)
     {
         updateViewMatrix();
     }
 
+    ///----------------------------ANIMATIE ANEMOMETRU(TASTA V)---------------------------
     //actualizeaza unghiul de rotatie pentru animatia anemometrului cand este pornita
+    ///animatie pornita
     if (spinnerSpinning)
     {
         //aduna unghiul de rotatie si il mentine in intervalul [0, 360)
+        //invarte cu 360*
         spinnerAngle += 1.2f;
         if (spinnerAngle >= 360.0f) spinnerAngle -= 360.0f;
     }
 }
 
+///-----------------WINDOW ------------------------ 
 //creeaza fereastra openGL si initializeaza contextul
 void initOpenGLWindow()
 {
     //latime, inaltime fereastra + titlu
-    myWindow.Create(1024, 768, "OpenGL Mountain Sunset - Patricia");
+    myWindow.Create(1600, 900, "OpenGL Mountain Sunset - Patricia");
+
+    //maximizeaza automat fereastra la pornire
+    glfwMaximizeWindow(myWindow.getWindow());
 }
 
-//inregistreaza functiile callback pentru fereastra, tastatura si mouse
+///inregistreaza functiile callback pentru fereastra, tastatura si mouse
 void setWindowCallbacks()
 {
     //apeleaza windowResizeCallback de fiecare data cand fereastra este redimensionata
@@ -536,13 +671,16 @@ void setWindowCallbacks()
     ////apeleaza mouseCallback de fiecare data cand cursorul mouse-ului se misca in fereastra
     //permite rotirea camerei din mouse
     glfwSetCursorPosCallback(myWindow.getWindow(), mouseCallback);
+
+    //pt a ascunde cursorul si are deplasare continua
+    glfwSetInputMode(myWindow.getWindow(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 }
 
-//initializeaza starile openGL(culoare fundal, depth test, face culling, srgb)
+///initializeaza starile openGL(culoare fundal, depth test, face culling, srgb)
 void initOpenGLState()
 {
-    //seteaza culoarea de fundal (portocaliu-roscat de apus, RGBA) folosita la curatarea ecranului
-    glClearColor(0.85f, 0.42f, 0.25f, 1.0f);
+    //seteaza culoarea de fundal rece-curata (RGBA) folosita la curatarea ecranului
+    glClearColor(0.72f, 0.76f, 0.84f, 1.0f);
 
     //defineste zona din fereastra (in pixeli) in care OpenGL deseneaza scena
     glViewport(0, 0, myWindow.getWindowDimensions().width, myWindow.getWindowDimensions().height);
@@ -557,6 +695,9 @@ void initOpenGLState()
     //accepta un fragment nou doar daca adancimea lui este mai mica decat cea deja salvata (mai aproape de camera)
     glDepthFunc(GL_LESS);
 
+    //permite setarea dimensiunii punctelor din vertex shader (gl_PointSize)
+    glEnable(GL_PROGRAM_POINT_SIZE);
+
     //activeaza eliminarea fetelor nevizibile pentru a creste performanta
     glEnable(GL_CULL_FACE);
 
@@ -567,123 +708,47 @@ void initOpenGLState()
     glFrontFace(GL_CCW);
 
     //seteaza dimensiunea punctelor la 3 pixeli cand randarea este in modul GL_POINT (tasta 3)
-    glPointSize(3.0f); 
+    glPointSize(3.0f);
 }
+
+///---------------MAPARE TEXTURI SI DEFINIRE MATERIALE------------------------------------------
+///--- PAS 2 --- a) incarcarea modelelor 3D din fisierele .obj -----------------------------------------------
 
 //modelele 3d incarcate din fisiere .obj
 gps::Model3D sceneBase;
 gps::Model3D spinner;
-gps::Model3D windowGlass;
 
 //incarca modelele 3d din fisierele .obj
 void initModels()
 {
+    //incarca baza scenei montane (teren, munti, brazi, cabana, elemente statice)
     sceneBase.LoadModel("models/scene_base/scene-base.obj");
-    spinner.LoadModel("models/anemometer_spinner/anemometer_spinner.obj");
+    //incarca componenta animata (rotorul/anemometrul)
+    spinner.LoadModel("models/anemometer_spinner/anemometer-spinner.obj");
 }
 
-//incarca si compileaza vertex si fragment shader-ul
+///--- PAS 2 --- b) initializarea shader-ului principal si a skybox-ului ------------------------------------
+
+//incarca si compileaza vertex si fragment shader-ul principal si shader-ul de shadow map
 void initShaders()
 {
     myBasicShader.loadShader(
         "shaders/basic.vert",
         "shaders/basic.frag"
     );
-}
 
-//--- PAS 1 --- d) trimiterea uniformelor si desenarea cu pivot --------------------------------------------
-
-//locatiile uniformelor din shader initializate in initUniforms
-GLint modelLoc; //loc matrice model(poz, rot si scalare obj in 3D)
-GLint normalMatrixLoc; //loc matrice normala(transf corect normalelel la rot/scalare pt iluminare)
-GLint lightDirLoc; //locatia directiei luminii directionale(din ce parte vin razele)
-GLint lightColorLoc; //loc culorii si intensitatii luminii directtionale
-GLint pointLightPosLoc; //loc poz in lume a luminii punctiforme(pointLight)
-GLint pointLightColorLoc; //loc culorii luminii punctiforme
-GLint useDiffuseTexLoc; //spune daca se foloseste diffuse texture(culore de baza)
-GLint useSpecularTexLoc; //daca se foloseste textura specular(reflexiile)
-GLint fallbackColorLoc; //loc culoare rez -> cand lipseste sau nu  textura diffuse
-GLint alphaValueLoc; //loc val alpha(grad de opacitate-transparenta)
-GLint fogDensityLoc; //locatia densitatii cetii aplicate in functie de distanta fata de camera
-
-//------------ valori implicite de iluminare si ceata
-//valorile initiale pentru lumina punctiforma si densitatea cetii
-glm::vec3 pointLightPos = glm::vec3(0.0f, 2.2f, 2.0f);  //coord pt sursa de lumina punctiforma
-glm::vec3 pointLightColor = glm::vec3(1.0f, 0.72f, 0.30f); //culoare RGB a luminii punctiforme
-float fogDensity = 0.025f;  //cat de deasa e ceata din scena
-
-
-//activeaza programul shader  -> val initale pt matrice camera/proiectie, lum apus, lum punctiforma si ceata pt randare
-void initUniforms()
-{
-    //activeaza programul de shader inainte de a cauta locatii si a trimite variabilele uniform
-    //variab uniforme(param trimiti in shader pt ceata si lumina)
-    myBasicShader.useShaderProgram();
-
-    //loc pt matricea model(activ ulterior pt fiecare obiect)
-    modelLoc = glGetUniformLocation(myBasicShader.shaderProgram, "model");
-
-    //calculeaza ViewMatrix pt camera -> ia loc si o trimite in shader
-    glm::mat4 view = myCamera.getViewMatrix();
-    viewLoc = glGetUniformLocation(myBasicShader.shaderProgram, "view");
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
-
-    //loc pt matricea normala(transf normalelor)
-    normalMatrixLoc = glGetUniformLocation(myBasicShader.shaderProgram, "normalMatrix");
-
-    //construieste matricea de proiectie perspectiva
-    glm::mat4 projection = glm::perspective(
-        glm::radians(45.0f),
-        (float)myWindow.getWindowDimensions().width / (float)myWindow.getWindowDimensions().height,
-        0.1f,
-        200.0f
+    shadowShader.loadShader(
+        "shaders/shadow_depth.vert",
+        "shaders/shadow_depth.frag"
     );
-
-    //loc pt matricea projection -> trimite catre shader
-    projectionLoc = glGetUniformLocation(myBasicShader.shaderProgram, "projection");
-    glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
-
-    //configureaza directia si culoarea calda a luminii pentru efectul de apus
-    //normalizeaza vectorul de directie al luminii directionale
-    glm::vec3 lightDir = glm::normalize(glm::vec3(-0.6f, 0.22f, -0.75f));
-    lightDirLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightDir");
-    glUniform3fv(lightDirLoc, 1, glm::value_ptr(lightDir));
-
-    //seteaza culoarea portocaliu-cald specifica apusului pentru lumina directionala
-    glm::vec3 lightColor = glm::vec3(1.0f, 0.62f, 0.35f);
-    lightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightColor");
-    glUniform3fv(lightColorLoc, 1, glm::value_ptr(lightColor));
-
-    //------obtine locatiile  variab uniform si trimite valorile initiale
-    //face leg dintre numele din GLSL(OpenGL Shading Language) si cod C++
-    //scriu shaderele si ruleaza direct pe GPU(placa video) in OpenGL
-    lightIntensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightIntensity");
-    pointLightPosLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightPos");
-    pointLightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightColor");
-    pointLightIntensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightIntensity");
-    useDiffuseTexLoc = glGetUniformLocation(myBasicShader.shaderProgram, "useDiffuseTex");
-    useSpecularTexLoc = glGetUniformLocation(myBasicShader.shaderProgram, "useSpecularTex");
-    fallbackColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fallbackColor");
-    alphaValueLoc = glGetUniformLocation(myBasicShader.shaderProgram, "alphaValue");
-    fogColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fogColor");
-    fogDensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fogDensity");
-
-    //trimite valorile initiale pentru intensitatile luminilor, lumina punctiforma si ceata
-    //o val de tip float catre o variabila uniform de tip float din shader activ pe GPU
-    //schimb setarile senei fara recompilare shadere din GPU
-    glUniform1f(lightIntensityLoc, lightIntensity);
-    glUniform3fv(pointLightPosLoc, 1, glm::value_ptr(pointLightPos));
-    glUniform3fv(pointLightColorLoc, 1, glm::value_ptr(pointLightColor));
-    glUniform1f(pointLightIntensityLoc, pointLightIntensity);
-    glUniform3fv(fogColorLoc, 1, glm::value_ptr(fogColor));
-    glUniform1f(fogDensityLoc, fogDensity);
-
 }
 
-//-----------------------------SKYBOX-----------------------------------
+///------------------------------------SKYBOX----------------------------------------
+//obiectul skybox (cubemap) si shader-ul dedicat cerului
 gps::SkyBox mySkyBox;
 gps::Shader skyboxShader;
 
+//incarca fetele cubemap-ului si compileaza shader-ul pentru skybox
 void initSkyBox()
 {
     std::vector<const GLchar*> faces;
@@ -698,106 +763,261 @@ void initSkyBox()
     skyboxShader.loadShader("shaders/skybox.vert", "shaders/skybox.frag");
 }
 
-//trimite matricile si parametrii de desenare pentru un obiect 3D si il randeaza
-//comunicarea dintre shadere(GPU) si codul C++(CPU)
-//(Graphics Processing Unit, placa video)
-//(Central Processing Unit, procesorul central)
+///--- PAS 2 --- c) trimiterea uniformelor si randarea unui obiect 3D ----------------------------------------
+
+//locatiile uniformelor din shader initializate in initUniforms
+GLint modelLoc; //loc matrice model(poz, rot si scalare obj in 3D)
+GLint normalMatrixLoc; //loc matrice normala(transf corect normalelel la rot/scalare pt iluminare)
+GLint lightDirLoc; //locatia directiei luminii directionale(din ce parte vin razele)
+GLint lightColorLoc; //loc culorii si intensitatii luminii directtionale
+GLint numPointLightsLoc;       //numarul activ de surse punctiforme (felinare + focuri)
+GLint pointLightPositionsLoc;  //loc pozitiilor in lume ale surselor punctiforme
+GLint pointLightColorLoc; //loc culorii luminii punctiforme
+GLint useDiffuseTexLoc; //spune daca se foloseste diffuse texture(culore de baza)
+GLint useSpecularTexLoc; //daca se foloseste textura specular(reflexiile)
+GLint fallbackColorLoc; //loc culoare rez -> cand lipseste sau nu  textura diffuse
+GLint alphaValueLoc; //loc val alpha(grad de opacitate-transparenta)
+GLint fogDensityLoc; //locatia densitatii cetii aplicate in functie de distanta fata de camera
+
+GLint lightSpaceMatrixLoc; //locatia uniform-ului lightSpaceMatrix pentru shadow mapping
+GLint shadowMapLoc;        //locatia uniform-ului shadowMap pentru textura de adancime
+
+///------------ valori implicite de iluminare si ceata
+//valorile initiale pentru lumina punctiforma (aceeasi lumina pe toate sursele de foc / felinare) si densitatea cetii
+std::vector<glm::vec3> pointLightPositions = {
+    glm::vec3(0.0f, 2.2f,  2.0f), //coord pt sursa de lumina punctiforma
+    glm::vec3(-3.5f, 2.0f,  1.5f), //felinar / sursa suplimentara
+    glm::vec3(3.5f, 2.0f,  1.5f), //felinar / sursa suplimentara
+    glm::vec3(-2.0f, 0.8f,  0.5f), //vatra rotunda / foc
+    glm::vec3(-4.5f, 0.6f,  2.5f), //foc trepte
+    glm::vec3(1.5f, 1.1f, -1.0f)  //foc masa
+};
+glm::vec3 pointLightColor = glm::vec3(1.0f, 0.72f, 0.30f); //culoare RGB a luminii punctiforme
+float fogDensity = 0.025f;  //cat de deasa e ceata din scena
+
+///activeaza programul shader  -> val initale pt matrice camera/proiectie, lum apus, lum punctiforma si ceata pt randare
+///------- INITIALIZARE UNIFORME IN SHADER-UL PRINCIPAL (BasicShader) -------
+// activeaza programul shader si seteaza valorile initiale pentru matrici, lumini, texturi, ceata si shadow map
+void initUniforms()
+{
+    ///------- ACTIVARE SHADER SI LOCATII MATRICE DE BAZA -------
+    // activeaza programul de shader inainte de a cauta locatii uniform si a trimite valori
+    myBasicShader.useShaderProgram();
+
+    // cauta locatia uniformei pentru matricea model (valoare trimisa ulterior pentru fiecare obiect)
+    modelLoc = glGetUniformLocation(myBasicShader.shaderProgram, "model");
+
+    ///------- MATRICEA VIEW (DIN myCamera) -------
+    //calculeaza matricea view curenta a camerei, ia locatia ei si o trimite in shader
+    glm::mat4 view = myCamera.getViewMatrix();
+    viewLoc = glGetUniformLocation(myBasicShader.shaderProgram, "view");
+    if (viewLoc != -1) glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view));
+
+    ///------- MATRICEA NORMALELOR -------
+    // cauta locatia uniformei pentru matricea normalelor (folosita la transformarea normalelor)
+    normalMatrixLoc = glGetUniformLocation(myBasicShader.shaderProgram, "normalMatrix");
+
+    ///------- MATRICEA PROJECTION (PERSPECTIVA) -------
+    // construieste matricea de proiectie perspectiva (fov 45 grade, raport latime/inaltime fereastra, near/far)
+    glm::mat4 projection = glm::perspective(
+        glm::radians(45.0f),
+        (float)myWindow.getWindowDimensions().width / (float)myWindow.getWindowDimensions().height,
+        0.1f,
+        200.0f
+    );
+
+    //cauta locatia uniformei projection si trimite matricea initiala catre shader
+    projectionLoc = glGetUniformLocation(myBasicShader.shaderProgram, "projection");
+    if (projectionLoc != -1) glUniformMatrix4fv(projectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
+
+    ///------- LUMINA DIRECTIONALA (DIRECTIE SI CULOARE) -------
+    //normalizeaza vectorul de directie al luminii directionale si ii trimite locatia/valoarea in shader
+    glm::vec3 lightDir = glm::normalize(glm::vec3(-0.6f, 0.22f, -0.75f));
+    lightDirLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightDir");
+    if (lightDirLoc != -1) glUniform3fv(lightDirLoc, 1, glm::value_ptr(lightDir));
+
+    //seteaza o culoare neutru-rece deschisa pentru lumina directionala ca sa nu ingalbeneasca zapada
+    glm::vec3 lightColor = glm::vec3(0.92f, 0.94f, 1.0f);
+    lightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightColor");
+    if (lightColorLoc != -1) glUniform3fv(lightColorLoc, 1, glm::value_ptr(lightColor));
+
+    ///------- CAUTARE LOCATII UNIFORME (LUMINI PUNCTIFORME, MATERIALE, CEATA, SHADOW MAP) -------
+    //face legatura intre numele uniformelor din shader-ul glsl si variabilele de locatie din c++
+    lightIntensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightIntensity");
+    numPointLightsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "numPointLights");
+    pointLightPositionsLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightPositions");
+    pointLightColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightColor");
+    pointLightIntensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "pointLightIntensity");
+    useDiffuseTexLoc = glGetUniformLocation(myBasicShader.shaderProgram, "useDiffuseTex");
+    useSpecularTexLoc = glGetUniformLocation(myBasicShader.shaderProgram, "useSpecularTex");
+    fallbackColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fallbackColor");
+    alphaValueLoc = glGetUniformLocation(myBasicShader.shaderProgram, "alphaValue");
+    fogColorLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fogColor");
+    fogDensityLoc = glGetUniformLocation(myBasicShader.shaderProgram, "fogDensity");
+
+    //cauta si retine locatiile uniformelor folosite pentru shadow mapping
+    lightSpaceMatrixLoc = glGetUniformLocation(myBasicShader.shaderProgram, "lightSpaceMatrix");
+    shadowMapLoc = glGetUniformLocation(myBasicShader.shaderProgram, "shadowMap");
+
+    ///------- TRIMITERE VALORI INITIALE (LUMINI PUNCTIFORME, INTENSITATI SI CEATA) -------
+    //limiteaza numarul de lumini punctiforme active la maxim 8 si trimite numarul si pozitiile lor in shader
+    int activeCount = static_cast<int>(pointLightPositions.size());
+    if (activeCount > 8) activeCount = 8;
+    if (numPointLightsLoc != -1) glUniform1i(numPointLightsLoc, activeCount);
+    if (pointLightPositionsLoc != -1 && activeCount > 0)
+    {
+        glUniform3fv(pointLightPositionsLoc, activeCount, glm::value_ptr(pointLightPositions[0]));
+    }
+
+    //trimite valorile initiale pentru intensitatea luminilor, culoarea/intensitatea punctiforma si ceata
+    if (lightIntensityLoc != -1) glUniform1f(lightIntensityLoc, lightIntensity);
+    if (pointLightColorLoc != -1) glUniform3fv(pointLightColorLoc, 1, glm::value_ptr(pointLightColor));
+    if (pointLightIntensityLoc != -1) glUniform1f(pointLightIntensityLoc, pointLightIntensity);
+    if (fogColorLoc != -1) glUniform3fv(fogColorLoc, 1, glm::value_ptr(fogColor));
+    if (fogDensityLoc != -1) glUniform1f(fogDensityLoc, fogDensity);
+}
+
+///------- RANDARE UN OBIECT 3D (MATRICI, ILUMINARE/TEXTURI SI DRAW) -------
+// rimite matricile si parametrii de desenare pentru un obiect 3D si il randeaza
 void renderObject(
-    gps::Model3D& obj,        //modelul 3d (mesh-urile) care urmeaza sa fie desenat
-    const glm::mat4& objModel, //matricea model a obiectului (pozitie, rotatie, scalare in lume)
-    gps::Shader& shader,       //shaderul folosit pentru randarea obiectului
-    bool useDiffuseTex,       //indica daca se foloseste textura diffuse (culoarea de baza)
-    bool useSpecularTex,      //indica daca se foloseste textura specular (reflexiile)
-    const glm::vec3& fallbackColor,    //culoarea de rezerva cand nu se foloseste textura diffuse
-    float alphaValue        //valoarea de transparenta/opacitate
+    gps::Model3D& obj,
+    const glm::mat4& objModel,
+    gps::Shader& shader,
+    bool useDiffuseTex,
+    bool useSpecularTex,
+    const glm::vec3& fallbackColor,
+    float alphaValue
 )
 {
-
-    //activeaza shaderul pt a trimite variabilele uniform in program
+    ///------- ACTIVARE SHADER SI CALCUL MATRICI -------
+    //activeaza programul shader primit ca parametru
     shader.useShaderProgram();
 
-    //ia matricea view curenta a camerei si calculeaza matricea normala in spatiul camerei
-    //pt ca iluminarea sa ramana corecta cand misc camera
+    //preia matricea view actualizata a camerei (din myCamera)
     glm::mat4 currentView = myCamera.getViewMatrix();
+    //calculeaza matricea normalelor in view space (transpusa inversei currentView * objModel)
+    //ca normalele sa ramana corecte chiar si cand obiectul este scalat neuniform
     glm::mat3 currentNormalMat = glm::mat3(glm::inverseTranspose(currentView * objModel));
 
-    //trimite in shader matricile view, model si normalMatrix
-    //matrice 3x3 -> glUniformMatrix3fv
-    //incarc noile valori din shader
-    glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(currentView));
-    glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(objModel));
-    glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(currentNormalMat));
+    ///------- TRIMITERE MATRICE CATRE SHADER -------
+    //trimite matricea view catre shader daca uniforma exista
+    if (viewLoc != -1) glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(currentView));
 
-    //trimite parametrii de textura, culoare fallback si transparenta
-    //daca obiectul foloseste textura diffuse, trimitem 1 in shader; altfel trimitem 0
-    if (useDiffuseTex)
-    {
-        glUniform1i(useDiffuseTexLoc, 1);
-    }
-    else
-    {
-        glUniform1i(useDiffuseTexLoc, 0);
-    }
+    //trimite matricea model a obiectului (ex. sceneModel sau spinnerModel)
+    if (modelLoc != -1) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(objModel));
 
-    //daca obiectul foloseste textura specular (pentru reflexii), trimitem 1 in shader; altfel trimitem 0
-    if (useSpecularTex)
-    {
-        glUniform1i(useSpecularTexLoc, 1);
-    }
-    else
-    {
-        glUniform1i(useSpecularTexLoc, 0);
-    }
+    //trimite matricea normalelor (3x3) folosita la calculele de iluminare
+    if (normalMatrixLoc != -1) glUniformMatrix3fv(normalMatrixLoc, 1, GL_FALSE, glm::value_ptr(currentNormalMat));
 
-    //trimite culoarea de rezerva (vec3) folosita cand nu exista sau nu se aplica textura diffuse
-    glUniform3fv(fallbackColorLoc, 1, glm::value_ptr(fallbackColor));
+    ///------- TRIMITERE PARAMETRI DE MATERIAL / TEXTURARE -------
+    //indica shader-ului daca foloseste textura diffuse (1) sau culoarea fallback (0)
+    if (useDiffuseTexLoc != -1) glUniform1i(useDiffuseTexLoc, useDiffuseTex ? 1 : 0);
 
-    //trimite valoarea de transparenta/opacitate (float) catre shader
-    glUniform1f(alphaValueLoc, alphaValue);
+    //indica shader-ului daca foloseste textura specular (1) sau nu (0)
+    if (useSpecularTexLoc != -1) glUniform1i(useSpecularTexLoc, useSpecularTex ? 1 : 0);
 
-    //trimite geometria modelului 3D catre GPU si declanseaza desenarea lui cu shaderul activ
+    //trimite culoarea de rezerva (rgb) folosita cand lipseste textura sau cand useDiffuseTex e fals
+    if (fallbackColorLoc != -1) glUniform3fv(fallbackColorLoc, 1, glm::value_ptr(fallbackColor));
+
+    //trimite valoarea alpha pentru transparenta / opacitate
+    if (alphaValueLoc != -1) glUniform1f(alphaValueLoc, alphaValue);
+
+    ///------- DESENARE GEOMETRIE -------
+    // randeaza mesh-urile obiectului folosind shader-ul configurat 
     obj.Draw(shader);
 }
 
-//deseneaza intreaga scena cadru cu cadru (obiecte opace apoi obiecte transparente)
-//pt un singur cadru(frame) - calc transf de baza a scenei
-//deseneaza intai obiectele opace si la final obiectele transparente
+///--- PAS 2 --- d) ordinea de randare in scena (shadow map, opace, skybox) --------------------------------
+
+//deseneaza intreaga scena cadru cu cadru (harta de umbre, obiecte opace si skybox)
 void renderScene()
 {
-    //curata culoarea ecranului si buffer-ul de adancime inainte de noul cadru
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    //matricea de baza a scenei (rotatie y si scalare)
+    ///------- MATRICEA DE BAZA A SCENEI (VINE DIN processMovement -> sceneAngleY, sceneScale) -------
+    //matricea model a scenei cu rotatia pe Y (Q/E) si scalarea (+/-)
     glm::mat4 sceneModel = buildSceneModelMatrix();
 
-    //1. obiecte opace
-    //deseneaza baza scenei cu transformarea generala a scenei
-    renderObject(sceneBase, sceneModel, myBasicShader, false, false, glm::vec3(0.75f, 0.72f, 0.68f), 1.0f);
+    ///------- MATRICEA ANEMOMETRULUI (VINE DIN sceneModel + processMovement -> spinnerAngle) -------
+    //defineste punctul de pivot (centrul de rotatie) al anemometrului; aici este originea (0, 0, 0)
+    glm::vec3 spinnerPivot = glm::vec3(0.0f, 0.0f, 0.0f);
 
-    //calculeaza matricea pentru partea animata (rotor/anemometru) in jurul pivotului ales
-    //defineste punctul pivot (axa/centrul de rotatie) in coordonatele scenei
-    glm::vec3 spinnerPivot = glm::vec3(0.0f, 0.0f, 0.0f); //ajusteaza cu coordonatele pivotului din Blender
-
-    //porneste de la transformarea generala a scenei si muta originea in punctul pivot
+    //porneste de la matricea scenei (scenemodel) ca anemometrul sa urmareasca rotatia/scalarea ei
+    //si muta originea sistemului de coordonate in punctul de pivot (spinnerpivot)
     glm::mat4 spinnerModel = glm::translate(sceneModel, spinnerPivot);
-    //aplica rotatia cu unghiul spinnerAngle (convertit in radiani) in jurul axei verticale Y (0, 1, 0)
+
+    //aplica rotatia proprie a anemometrului in jurul axei verticale y (0, 1, 0)
+    //converteste unghiul spinnerangle (actualizat la tasta v in processmovement) din grade in radiani
     spinnerModel = glm::rotate(spinnerModel, glm::radians(spinnerAngle), glm::vec3(0.0f, 1.0f, 0.0f));
-    //readuce sistemul de coordonate inapoi de la pivot ca piesa sa ramana la locul ei in scena
+
+    //readuce sistemul de coordonate inapoi din punctul de pivot (-spinnerpivot) la pozitia initiala,
+    //pastrand rotatia aplicata in jurul acelui pivot
     spinnerModel = glm::translate(spinnerModel, -spinnerPivot);
 
-    //trimite in shader modelul spinner cu matricea rotita, fara texturi, culoare fallback si opacitate 1.0 (opac)
+    ///------- MATRICEA SPATIULUI LUMINII (VINE DIN POZITIA/DIRECTIA LUMINII) -------
+    // calculeaza matricea lightSpaceMatrix (lightProjection * lightView) pentru shadow mapping
+    glm::mat4 lightSpaceMatrix = computeLightSpaceMatrix();
+
+    ///------- PASS 1: HARTA DE ADANCIME DIN PERSPECTIVA LUMINII -------
+    //seteaza viewport-ul la rezolutia hertii de umbre
+    glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+
+    //leaga framebuffer-ul in care se scrie doar adancimea fata de lumina
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+
+    //curata buffer-ul de adancime din cadrul anterior
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    //activeaza front-face culling pentru a reduce artefactele de umbra
+    glCullFace(GL_FRONT);
+
+    //activeaza shader-ul pentru calculul adancimii dinspre lumina
+    shadowShader.useShaderProgram();
+
+    //cauta locatiile uniformelor pentru matricea luminii si matricea model
+    GLint shLightSpaceLoc = glGetUniformLocation(shadowShader.shaderProgram, "lightSpaceMatrix");
+    GLint shModelLoc = glGetUniformLocation(shadowShader.shaderProgram, "model");
+
+    //trimite lightSpaceMatrix in shader-ul de umbre
+    if (shLightSpaceLoc != -1) glUniformMatrix4fv(shLightSpaceLoc, 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+
+    //deseneaza baza scenei in harta de adancime folosind sceneModel
+    if (shModelLoc != -1) glUniformMatrix4fv(shModelLoc, 1, GL_FALSE, glm::value_ptr(sceneModel));
+    sceneBase.Draw(shadowShader);
+
+    //deseneaza anemometrul in harta de adancime folosind spinnerModel
+    if (shModelLoc != -1) glUniformMatrix4fv(shModelLoc, 1, GL_FALSE, glm::value_ptr(spinnerModel));
+    spinner.Draw(shadowShader);
+
+    //revine la back-face culling, la framebuffer-ul ecranului (0) si la dimensiunea ferestrei
+    glCullFace(GL_BACK);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, myWindow.getWindowDimensions().width, myWindow.getWindowDimensions().height);
+
+    ///------- CURATARE BUFFER PENTRU RANDAREA DIN CAMERA -------
+    //sterge culoarea si adancimea inainte de randarea finala a scenei
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    ///------- PASS 2: !!!!!!!!!!!!!!!!!!!SHADOW MAPPING IN SHADER-UL PRINCIPAL -------
+    //activeaza shader-ul principal al scenei
+    myBasicShader.useShaderProgram();
+
+    //trimite lightSpaceMatrix ca fragment shader-ul sa poata compara adancimea fata de lumina
+    if (lightSpaceMatrixLoc != -1) glUniformMatrix4fv(lightSpaceMatrixLoc, 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+
+    //leaga sampler-ul shadowMap la unitatea de textura 6 si incarca depthMapTex
+    if (shadowMapLoc != -1) glUniform1i(shadowMapLoc, 6);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, depthMapTex);
+    glActiveTexture(GL_TEXTURE0);
+
+    ///------- OBIECTE OPACE (RANDARE CU RENDEROBJECT) -------
+    //deseneaza baza scenei cu textura diffuse activa (useDiffuseTex = true) si nuanta rece deschisa
+    renderObject(sceneBase, sceneModel, myBasicShader, true, false, glm::vec3(0.90f, 0.93f, 0.97f), 1.0f);
+
+    //deseneaza anemometrul cu matricea spinnerModel si culoare solida (useDiffuseTex = false)
     renderObject(spinner, spinnerModel, myBasicShader, false, false, glm::vec3(0.55f, 0.42f, 0.35f), 1.0f);
 
-    //2. obiecte transparente la final (geamul cabanei)
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    //dezactiveaza scrierea in depth buffer pentru obiectele transparente ca sa nu blocheze ce e in spate
-    glDepthMask(GL_FALSE);
-    renderObject(windowGlass, sceneModel, myBasicShader, false, false, glm::vec3(1.0f, 0.80f, 0.45f), 0.45f);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
-
-    //-----------------------------SKYBOX-----------------------------------
+    ///------- SKYBOX (VINE DIN MYCAMERA SI DIMENSIUNILE FERESTREI) -------
+    // preia matricea view actualizata a camerei si construieste matricea de proiectie perspectiva
     glm::mat4 currentView = myCamera.getViewMatrix();
     glm::mat4 currentProjection = glm::perspective(
         glm::radians(45.0f),
@@ -805,71 +1025,89 @@ void renderScene()
         0.1f,
         200.0f
     );
+    // deseneaza skybox-ul in jurul scenei folosind view si projection
     mySkyBox.Draw(skyboxShader, currentView, currentProjection);
 }
 
-//elibereaza resursele ferestrei la inchiderea aplicatiei
+//------- ELIBERARE RESURSE LA INCHIDERE (CLEANUP) -------
+// elibereaza resursele ferestrei si ale shadow map-ului la inchiderea aplicatiei
 void cleanup()
 {
-    //distruge fereastra si elibereaza resursele aferente ei
+    // sterge textura de adancime folosita la shadow mapping daca a fost creata
+    if (depthMapTex != 0) glDeleteTextures(1, &depthMapTex);
+    // sterge framebuffer-ul offscreen al shadow map-ului daca a fost creat
+    if (depthMapFBO != 0) glDeleteFramebuffers(1, &depthMapFBO);
+    // inchide si distruge fereastra / contextul opengl
     myWindow.Delete();
 }
 
-//punctul de intrare in aplicatie
+///---------------------------------------------MAIN---------------------------------------
 int main(int argc, const char* argv[])
 {
-    //incarca si initializeaza fereastra opengl, daca apare o eroare, afiseaza mesajul si iese
+    ///------- INITIALIZARE FEREASTRA GLFW / CONTEXT OPENGL -------
     try
     {
+        //creeaza fereastra si initializeaza contextul opengl
         initOpenGLWindow();
     }
     catch (const std::exception& e)
     {
-        //arunca o eroare
+        //afiseaza eroarea si iese din program daca initializarea ferestrei esueaza
         std::cerr << e.what() << std::endl;
         return EXIT_FAILURE;
     }
 
-    //configureaza starile opengl(depth test, culoarea de fundal etc.)
+    ///------- INITIALIZARI SCENA, SHADERE, SHADOW MAP SI SKYBOX -------
+    //configureaza starile opengl (ex. depth test, culling)
     initOpenGLState();
-
-    //incarca modelele 3D din fisiere
+    //incarca modelele 3d din scena (ex. baza scenei, anemometrul)
     initModels();
-
-    //compileaza si leaga shaderele
+    //incarca si compileaza shaderele (shader principal, shadow shader, skybox shader)
     initShaders();
-
-    //functia de initializare pt skybox
+    //creeaza framebuffer-ul si textura pentru harta de umbre
+    initShadowMap();
+    //incarca texturile cubemap pentru skybox
     initSkyBox();
-
-    //obtine locatiile variabilelor unfirom din shader si seteaza valorile initiale
+    //obtine locatiile uniformelor si trimite valorile initiale catre shadere
     initUniforms();
-
-    //inregistreaza functiile callback pentru tastatura, mouse si redimensionarea ferestrei
+    //leaga callback-urile pentru tastatura, mouse si redimensionarea ferestrei
     setWindowCallbacks();
 
-    //verifica daca au aparut erori opengl in timpul fazei de initializare
+    //verifica daca au aparut erori opengl in timpul initializarii
     glCheckError();
 
-    //bucla principala de randare (ruleaza cat timp fereastra nu trebuie inchisa)
+    ///------- BUCLA PRINCIPALA DE RANDARE -------
+    //memoreaza timpul cadrului anterior pentru calculul intervalului dintre cadre
+    double lastFrameTime = glfwGetTime();
+
+    //FEREASTRA NU TREB INCHISA
     while (!glfwWindowShouldClose(myWindow.getWindow()))
     {
-        //actualizeaza pozitia/orientarea camerei si animatiile pe baza input-ului si timpului
+        //calculeaza timpul scurs intre cadrul anterior si cadrul curent
+        double currentFrameTime = glfwGetTime();
+        float deltaTime = static_cast<float>(currentFrameTime - lastFrameTime);
+        lastFrameTime = currentFrameTime;
+
+        ///limiteaza deltaTime la maxim 0.1s
+        //(ex. dupa o pauza sau mutare de fereastra) ca sa nu sara miscarea
+        if (deltaTime > 0.1f) deltaTime = 0.1f;
+
+        //actualizeaza camera, transformarile scenei (q/e, +/-), limita de distanta si animatia (v)
         processMovement();
-        //deseneaza cadrul curent (obiecte opace apoi transparente)
+        //deseneaza shadow map-ul, obiectele opace si skybox-ul folosind valorile actualizate
         renderScene();
 
-        //proceseaza evenimentele de sistem (taste apasate, miscare mouse, inchidere)
+        //proceseaza evenimentele de intrare (tastatura, mouse, inchidere fereastra)
         glfwPollEvents();
-        //schimba buffer-ul ascuns cu cel afisat pe ecran (double buffering)
+        //schimba back buffer cu front buffer pentru a afisa cadrul desenat pe ecran
         glfwSwapBuffers(myWindow.getWindow());
 
-        //verifica eventualele erori opengl aparute in timpul cadrului curent
+        //verifica eventualele erori opengl aparute in cadrul curent
         glCheckError();
     }
 
-    //elibereaza resursele ferestrei la inchiderea aplicatiei
+    ///------- CURATARE FINALA SI IESIRE DIN APLICATIE -------
+    // elibereaza texturile, framebuffer-ul si fereastra inainte de terminarea programului
     cleanup();
-    //indica faptul ca aplicatia s-a incheiat cu succes
     return EXIT_SUCCESS;
 }
