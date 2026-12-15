@@ -34,22 +34,30 @@ An interactive 3D mountain scene built with **Modern OpenGL (GLSL 410 Core), C++
 The project follows a modular rendering and scene-control structure:
 - **Main Loop & Scene State (`main.cpp`)**: Initializes GLFW/GLEW, shadow map FBO, models, shaders, uniforms, input callbacks, and the render loop.
 - **Shaders (`shaders/`)**: `basic.frag` / `basic.vert` for main shading, fog, and PCF shadows; `shadow_depth.*` for the light-space depth pass; `skybox.*` for the sky cubemap.
-- **3D Models & Assets (`models/`, `skybox/`)**: Static mountain scene (`scene-base.obj`), animated anemometer (`anemometer-spinner.obj`), and cubemap textures.
+- **3D Models & Assets (`models/`, `skybox/`, `photo/`)**: Static mountain scene (`scene-base.obj`), animated anemometer (`anemometer-spinner.obj`), cubemap textures, and visual documentation diagrams/captures.
 - **Scene Helpers (`Camera`, `Model3D`, `SkyBox`, `Shader`, `Window`)**: Encapsulate camera matrices, mesh loading, shader compilation, and window management.
 
 ---
 
 ## Visual Documentation
 
-### Scene & Lighting Captures
-| Night Mode (`night.jpg`) | Skybox & Atmosphere (`skybox.jpg`) | PCF Shadows (`umbre.jpg`) | Solid / Default View (`tasta1.jpg`) |
-| :---: | :---: | :---: | :---: |
-| <img width="220" src="PASTE_GITHUB_URL_FOR_night.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_skybox.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_umbre.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_tasta1.jpg"> |
+### Scene Captures & Controls
+| Night Mode (`night.png`) | Skybox & Aurora (`skybox_aurora.png`) | PCF Shadows (`umbre.png`) |
+| :---: | :---: | :---: |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/night.png"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/skybox_aurora.png"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/umbre.png"> |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/tasta1.png"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/tasta2.png"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/tasta3.png"> |
 
-### Shading, Matrices & Camera Diagrams
-| Ambient, Diffuse & Specular | PCF 3x3 Shadow Filtering | Matrices & Spinner Pivot | World Space vs. Eye Space | Euler Angles (`Pitch` & `Yaw`) | `cos` vs. `sin` Trigonometry |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img width="220" src="PASTE_GITHUB_URL_FOR_image_753a6b.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_image_753a8d.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_image_753ac8.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_image_753ae9.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_image_753b62.jpg"> | <img width="220" src="PASTE_GITHUB_URL_FOR_image_753e0a.jpg"> |
+### Shading, Fog & Shadow Diagrams
+| Ambient Lighting (`ambient.jfif`) | Directional Light (`lum_dir.jfif`) | Point Lights (`lum_punctiforma.jfif`) |
+| :---: | :---: | :---: |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/ambient.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/lum_dir.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/lum_punctiforma.jfif"> |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/bucla_pcf.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/ceata_dist.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/cutie_lumina.jfif"> |
+
+### Coordinate Spaces, Camera & Transformations
+| World Space (`world_space.jfif`) | Pitch & Yaw (`pitch_yaw.jfif`) | `cos` & `sin` (`cos_sin.jfif`) |
+| :---: | :---: | :---: |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/world_space.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/pitch_yaw.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/cos_sin.jfif"> |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/camera_move.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/coliziunea_camere.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/rotate.jfif"> |
 
 ---
 
