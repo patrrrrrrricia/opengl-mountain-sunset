@@ -60,7 +60,7 @@ The project follows a modular rendering and scene-control structure:
 | :---: | :---: | :---: |
 | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/world_space.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/pitch_yaw.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/cos_sin.jfif"> |
 | **Camera Move (`camera_move.jfif`)** | **Camera Collision (`coliziunea_camere.jfif`)** | **Scene Rotation (`rotate.jfif`)** |
-| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/camera_move.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/coliziunea_camere.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/rotate.jfif"> |
+| <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/camera_move.jfif"> | <img width="250" src="https://raw.githubusercontent.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/coliziunea_camere.jfif"> | <img width="250" src="https://github.com/patrrrrrrricia/opengl-mountain-sunset/main/photo/rotate.jfif"> |
 
 ---
 
