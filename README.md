@@ -52,8 +52,8 @@ The project follows a modular rendering and scene-control structure:
 | Ambient Lighting (`ambient.jfif`) | Directional Light (`lum_dir.jfif`) | Point Lights (`lum_punctiforma.jpeg`) |
 | :---: | :---: | :---: |
 | <img width="250" src="photo/ambient.jfif"> | <img width="250" src="photo/lum_dir.jpeg"> | <img width="250" src="photo/lum_punctiforma.jfif"> |
-| **PCF Loop (`pcf.jpeg`)** | **Distance Fog (`ceata_dist.jfif`)** | **Light Box (`cutie_lumina.jfif`)** |
-| <img width="250" src="photo/pcf.jpeg"> | <img width="250" src="photo/ceata_dist.jfif"> | <img width="250" src="photo/cutie_lumina.jfif"> |
+| **PCF Loop (`pcf.jpeg`)** | **Distance Fog (`ceata.jpeg`)** | **Light Box (`cutie_lumina.jfif`)** |
+| <img width="250" src="photo/pcf.jpeg"> | <img width="250" src="photo/ceata.jpeg"> | <img width="250" src="photo/cutie_lumina.jfif"> |
 
 ### Coordinate Spaces, Camera & Transformations
 | World Space (`world_space.jfif`) | Pitch & Yaw (`pitch_yaw.jfif`) | `cos` & `sin` (`cos_sin.jfif`) |
