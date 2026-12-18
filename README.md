@@ -49,9 +49,9 @@ The project follows a modular rendering and scene-control structure:
 | <img width="250" src="photo/tasta1.png"> | <img width="250" src="photo/tasta2.png"> | <img width="250" src="photo/tasta3.png"> |
 
 ### Shading, Fog & Shadow Diagrams
-| Ambient Lighting (`ambient.jfif`) | Directional Light (`lum_dir.jfif`) | Point Lights (`lum_punctiforma.jfif`) |
+| Ambient Lighting (`ambient.jfif`) | Directional Light (`lum_dir.jfif`) | Point Lights (`lum_punctiforma.jpeg`) |
 | :---: | :---: | :---: |
-| <img width="250" src="photo/ambient.jfif"> | <img width="250" src="photo/lum_dir.jfif"> | <img width="250" src="photo/lum_punctiforma.jfif"> |
+| <img width="250" src="photo/ambient.jfif"> | <img width="250" src="photo/lum_dir.jpeg"> | <img width="250" src="photo/lum_punctiforma.jfif"> |
 | **PCF Loop (`bucla_pcf.jfif`)** | **Distance Fog (`ceata_dist.jfif`)** | **Light Box (`cutie_lumina.jfif`)** |
 | <img width="250" src="photo/bucla_pcf.jfif"> | <img width="250" src="photo/ceata_dist.jfif"> | <img width="250" src="photo/cutie_lumina.jfif"> |
 
